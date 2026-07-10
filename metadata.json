@@ -1,0 +1,6 @@
+{
+  "name": "VibeReels",
+  "description": "An interactive, high-fidelity short-video reels application featuring infinite vertical scrolling, double-tap heart animations, and local comments.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
