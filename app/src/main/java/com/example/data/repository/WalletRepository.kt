@@ -37,6 +37,16 @@ class WalletRepository(private val reelDao: ReelDao) {
         )
     }
 
+    suspend fun buyCoinsPackageINR(packageName: String, coinsAmount: Int, priceINR: Double, utr: String = ""): Boolean {
+        return recordTransaction(
+            amount = coinsAmount,
+            type = "PURCHASE",
+            description = "Bought $packageName (₹$priceINR INR) via UPI",
+            status = "SUCCESS",
+            hash = utr.ifBlank { "UPI-${System.currentTimeMillis()}" }
+        )
+    }
+
     suspend fun earnCoins(activityName: String, coinsAmount: Int): Boolean {
         return recordTransaction(
             amount = coinsAmount,

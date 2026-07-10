@@ -187,6 +187,12 @@ class ReelViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun buyCoinsPackageINR(packageName: String, coinsAmount: Int, priceINR: Double, utr: String = "") {
+        viewModelScope.launch {
+            walletRepository.buyCoinsPackageINR(packageName, coinsAmount, priceINR, utr)
+        }
+    }
+
     fun earnDailyCoins(activity: String, coins: Int) {
         viewModelScope.launch {
             walletRepository.earnCoins(activity, coins)

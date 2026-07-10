@@ -11,6 +11,9 @@ interface ReelDao {
     @Query("SELECT * FROM reels ORDER BY id ASC")
     fun getAllReels(): Flow<List<ReelEntity>>
 
+    @Query("DELETE FROM reels WHERE authorName IN ('@ocean_breeze', '@neon_rider', '@forest_dweller', '@travel_maven', '@coder_vibe')")
+    suspend fun deleteDefaultReels()
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertReel(reel: ReelEntity): Long
 

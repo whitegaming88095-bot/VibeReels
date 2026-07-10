@@ -58,6 +58,11 @@ import com.example.viewmodel.ReelViewModel
 import com.example.utils.AntiCheatEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import android.webkit.MimeTypeMap
+import java.io.File
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Context
 
 data class HeartTap(val id: Long, val offset: Offset)
 
@@ -91,13 +96,67 @@ fun ReelPagerView(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black),
+                .background(Color.Black)
+                .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(color = Color.White)
-                Spacer(modifier = Modifier.height(16.dp))
-                Text("Preparing your creative feed...", color = Color.White, fontSize = 14.sp)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(100.dp)
+                        .background(Color.White.copy(alpha = 0.05f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.VideoLibrary,
+                        contentDescription = "Empty Feed",
+                        tint = Color(0xFFFF0050),
+                        modifier = Modifier.size(48.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(24.dp))
+                Text(
+                    text = "No Reels Yet",
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Black,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Be the first one to upload and share an amazing video with the community!",
+                    color = Color.White.copy(alpha = 0.6f),
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.widthIn(max = 300.dp)
+                )
+                Spacer(modifier = Modifier.height(32.dp))
+                Button(
+                    onClick = onOpenCreateDialog,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFFF0050),
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(24.dp),
+                    contentPadding = PaddingValues(horizontal = 32.dp, vertical = 12.dp),
+                    modifier = Modifier.testTag("empty_feed_create_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Create Reel",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                }
             }
         }
     } else {
@@ -1859,6 +1918,26 @@ fun CommentRow(comment: CommentEntity, onDelete: () -> Unit) {
     }
 }
 
+fun copyUriToLocalStorage(context: Context, uri: Uri): String? {
+    return try {
+        val contentResolver = context.contentResolver
+        val mimeTypeMap = MimeTypeMap.getSingleton()
+        val extension = mimeTypeMap.getExtensionFromMimeType(contentResolver.getType(uri)) ?: "mp4"
+        val fileName = "custom_reel_${System.currentTimeMillis()}.$extension"
+        val destinationFile = File(context.filesDir, fileName)
+        
+        contentResolver.openInputStream(uri)?.use { inputStream ->
+            destinationFile.outputStream().use { outputStream ->
+                inputStream.copyTo(outputStream)
+            }
+        }
+        destinationFile.absolutePath
+    } catch (e: Exception) {
+        e.printStackTrace()
+        null
+    }
+}
+
 @Composable
 fun CreateReelDialog(
     viewModel: ReelViewModel,
@@ -1872,10 +1951,36 @@ fun CreateReelDialog(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E1E))
         ) {
+            val context = LocalContext.current
+            val coroutineScope = rememberCoroutineScope()
+
+            var videoSourceTab by remember { mutableStateOf("local") } // "local" or "preset"
             var selectedVideoPresetUrl by remember { mutableStateOf("https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4") }
+            
+            var localVideoPath by remember { mutableStateOf<String?>(null) }
+            var isCopyingVideo by remember { mutableStateOf(false) }
+            var localVideoName by remember { mutableStateOf("") }
+
             var captionText by remember { mutableStateOf("") }
             var authorNameText by remember { mutableStateOf("") }
             var bioText by remember { mutableStateOf("") }
+
+            val videoPickerLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.GetContent()
+            ) { uri: Uri? ->
+                if (uri != null) {
+                    coroutineScope.launch {
+                        isCopyingVideo = true
+                        localVideoName = uri.lastPathSegment ?: "local_video.mp4"
+                        val copiedPath = copyUriToLocalStorage(context, uri)
+                        if (copiedPath != null) {
+                            localVideoPath = copiedPath
+                            selectedVideoPresetUrl = Uri.fromFile(File(copiedPath)).toString()
+                        }
+                        isCopyingVideo = false
+                    }
+                }
+            }
 
             Column(
                 modifier = Modifier
@@ -1894,40 +1999,223 @@ fun CreateReelDialog(
 
                 HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
 
-                // Presets select row
-                Text("Select Sample Video", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                
-                val presets = listOf(
-                    "Sunset Beach" to "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
-                    "Forest Trees" to "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
-                    "Neon Lights" to "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4"
-                )
-
-                presets.forEach { (label, url) ->
-                    Row(
+                // Custom Tab Switcher for Source Selection
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
+                        .padding(4.dp)
+                ) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                if (selectedVideoPresetUrl == url) Color(0xFFE91E63).copy(alpha = 0.2f)
-                                else Color.White.copy(alpha = 0.05f)
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (selectedVideoPresetUrl == url) Color(0xFFE91E63) else Color.Transparent,
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            .clickable { selectedVideoPresetUrl = url }
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .background(if (videoSourceTab == "local") Color(0xFFE91E63) else Color.Transparent)
+                            .clickable { videoSourceTab = "local" }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        RadioButton(
-                            selected = selectedVideoPresetUrl == url,
-                            onClick = { selectedVideoPresetUrl = url },
-                            colors = RadioButtonDefaults.colors(selectedColor = Color(0xFFE91E63))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VideoLibrary,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Device Video",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (videoSourceTab == "preset") Color(0xFFE91E63) else Color.Transparent)
+                            .clickable { videoSourceTab = "preset" }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Movie,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Preset Samples",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                // Conditional UI depending on selection tab
+                if (videoSourceTab == "local") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Select Video from Gallery / Photos",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = label, color = Color.White, fontSize = 13.sp)
+
+                        if (isCopyingVideo) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(100.dp)
+                                    .background(Color.White.copy(alpha = 0.03f), RoundedCornerShape(12.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = Color(0xFFE91E63),
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                    Text(
+                                        text = "Importing video securely...",
+                                        color = Color.White.copy(alpha = 0.7f),
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        } else if (localVideoPath != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFF4ADE80).copy(alpha = 0.1f), RoundedCornerShape(12.dp))
+                                    .border(1.dp, Color(0xFF4ADE80).copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                                    .clickable { videoPickerLauncher.launch("video/*") }
+                                    .padding(16.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = "Success",
+                                        tint = Color(0xFF4ADE80),
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Video Successfully Selected",
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Tap here to change video",
+                                            color = Color.White.copy(alpha = 0.6f),
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            // Empty upload selector state
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(110.dp)
+                                    .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
+                                    .border(
+                                        width = 1.dp,
+                                        brush = Brush.sweepGradient(
+                                            listOf(Color.White.copy(alpha = 0.1f), Color(0xFFE91E63).copy(alpha = 0.5f))
+                                        ),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { videoPickerLauncher.launch("video/*") },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CloudUpload,
+                                        contentDescription = "Upload Icon",
+                                        tint = Color(0xFFE91E63),
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                    Text(
+                                        text = "Choose Video from Gallery / Photos",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Supports Gallery, Photos & Files",
+                                        color = Color.White.copy(alpha = 0.5f),
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Select Sample Video", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        
+                        val presets = listOf(
+                            "Sunset Beach" to "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+                            "Forest Trees" to "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
+                            "Neon Lights" to "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4"
+                        )
+
+                        presets.forEach { (label, url) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (selectedVideoPresetUrl == url) Color(0xFFE91E63).copy(alpha = 0.2f)
+                                        else Color.White.copy(alpha = 0.05f)
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (selectedVideoPresetUrl == url) Color(0xFFE91E63) else Color.Transparent,
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable { selectedVideoPresetUrl = url }
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = selectedVideoPresetUrl == url,
+                                    onClick = { selectedVideoPresetUrl = url },
+                                    colors = RadioButtonDefaults.colors(selectedColor = Color(0xFFE91E63))
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(text = label, color = Color.White, fontSize = 13.sp)
+                            }
+                        }
                     }
                 }
 
@@ -1997,10 +2285,19 @@ fun CreateReelDialog(
                         onClick = {
                             viewModel.addNewReel(
                                 videoUrl = selectedVideoPresetUrl,
-                                thumbnailUrl = when (selectedVideoPresetUrl) {
-                                    presets[1].second -> "https://images.unsplash.com/photo-1502082553048-f009c37129b9?w=500"
-                                    presets[2].second -> "https://images.unsplash.com/photo-1486916856992-e4db22c8df33?w=500"
-                                    else -> "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=500"
+                                thumbnailUrl = if (videoSourceTab == "local") {
+                                    "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500" // premium video icon mockup
+                                } else {
+                                    val presets = listOf(
+                                        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+                                        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
+                                        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4"
+                                    )
+                                    when (selectedVideoPresetUrl) {
+                                        presets[1] -> "https://images.unsplash.com/photo-1502082553048-f009c37129b9?w=500"
+                                        presets[2] -> "https://images.unsplash.com/photo-1486916856992-e4db22c8df33?w=500"
+                                        else -> "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=500"
+                                    }
                                 },
                                 authorName = authorNameText,
                                 caption = captionText,
@@ -2009,8 +2306,12 @@ fun CreateReelDialog(
                             )
                             onDismiss()
                         },
+                        enabled = !isCopyingVideo && (videoSourceTab != "local" || localVideoPath != null),
                         modifier = Modifier.weight(1f).testTag("custom_submit_button"),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE91E63)),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFE91E63),
+                            disabledContainerColor = Color(0xFFE91E63).copy(alpha = 0.5f)
+                        ),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text("Post Vibe", fontWeight = FontWeight.Bold)
